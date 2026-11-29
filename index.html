@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>9:16 Blur Clip Render Queue</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: #070d19; color: #e2e8f0; padding: 20px; }
+    .wrap { max-width: 820px; margin: 0 auto; }
+    h1 { margin: 0 0 6px; font-size: 1.4rem; }
+    p.sub { margin: 0 0 18px; color: #94a3b8; font-size: 0.9rem; }
+    .card { background: #0f172a; border: 1px solid #1e293b; border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
+    input, button { padding: 10px 12px; border-radius: 8px; border: 1px solid #334155; background: #1e293b; color: #f8fafc; font-size: 0.9rem; }
+    input[type="url"] { flex: 1 1 320px; }
+    input.small { width: 110px; }
+    button { background: #2563eb; border-color: #2563eb; font-weight: 600; cursor: pointer; }
+    button:hover { background: #1d4ed8; }
+    button.danger { background: #b91c1c; border-color: #b91c1c; }
+    button.danger:hover { background: #991b1b; }
+    .job { border-top: 1px solid #1e293b; padding-top: 10px; margin-top: 10px; font-size: 0.85rem; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; background: #1e3a8a; color: #bfdbfe; }
+    .clips-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; }
+    .clip-card { background: #111c33; border: 1px solid #1e293b; border-radius: 10px; padding: 10px; }
+    video { width: 100%; aspect-ratio: 9 / 16; background: #000; border-radius: 8px; display: block; margin-bottom: 8px; }
+    .actions { display: flex; gap: 8px; }
+    .actions button { flex: 1; padding: 8px; font-size: 0.82rem; }
+    .err { color: #fca5a5; margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>9:16 Blur + Center Clip Render Queue</h1>
+    <p class="sub">720×1280 @ 30fps • Blurred top/bottom fill + center frame • Powered by yt-dlp & FFmpeg</p>
+
+    <form id="jobForm" class="card">
+      <div class="row">
+        <input id="ytUrl" type="url" placeholder="Paste YouTube URL (https://youtu.be/... or youtube.com/watch?v=...)" required />
+        <button type="submit">Queue Clip Job</button>
+      </div>
+      <div class="row">
+        <input id="startTs" class="small" type="text" placeholder="Start (opt)" />
+        <input id="endTs" class="small" type="text" placeholder="End (opt)" />
+        <input id="durationSec" class="small" type="number" min="5" max="60" value="15" title="Clip length (sec)" />
+        <input id="maxClips" class="small" type="number" min="1" max="5" value="3" title="Hype clips count" />
+      </div>
+    </form>
+
+    <div class="card">
+      <strong>Queue Status</strong>
+      <div id="jobsList">Loading...</div>
+    </div>
+
+    <div class="card">
+      <strong>Generated Clips</strong>
+      <div id="clipsGrid" class="clips-grid" style="margin-top:12px;"></div>
+    </div>
+  </div>
+
+  <script>
+    const jobsList = document.getElementById("jobsList");
+    const clipsGrid = document.getElementById("clipsGrid");
+    const form = document.getElementById("jobForm");
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const payload = {
+        url: document.getElementById("ytUrl").value.trim(),
+        start: document.getElementById("startTs").value.trim() || undefined,
+        end: document.getElementById("endTs").value.trim() || undefined,
+        duration: Number(document.getElementById("durationSec").value) || 15,
+        maxClips: Number(document.getElementById("maxClips").value) || 3
+      };
+      const res = await fetch("/api/jobs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!data.ok) alert(data.error || "Failed to queue job");
+      else document.getElementById("ytUrl").value = "";
+      refresh();
+    });
+
+    async function deleteClip(filename) {
+      await fetch("/api/clips/" + encodeURIComponent(filename), { method: "DELETE" });
+      refresh();
+    }
+
+    function playClip(url) {
+      const el = document.querySelector(\`video[data-src="\${url}"]\`);
+      if (el) { el.play(); el.scrollIntoView({ behavior: "smooth", block: "center" }); }
+    }
+
+    async function refresh() {
+      const [jRes, cRes] = await Promise.all([fetch("/api/jobs"), fetch("/api/clips")]);
+      const jData = await jRes.json();
+      const cData = await cRes.json();
+
+      jobsList.innerHTML = (jData.jobs || []).length
+        ? jData.jobs.map(j => \`
+            <div class="job">
+              <span class="badge">\${j.status}</span> <strong>#\${j.id}</strong> — \${j.url}
+              \${j.error ? \`<div class="err">\${j.error}</div>\` : ""}
+            </div>
+          \`).join("")
+        : "<div class='job'>No jobs queued yet.</div>";
+
+      clipsGrid.innerHTML = (cData.clips || []).length
+        ? cData.clips.map(c => \`
+            <div class="clip-card">
+              <video data-src="\${c.url}" src="\${c.url}" controls preload="metadata"></video>
+              <div style="font-size:0.78rem;color:#94a3b8;margin-bottom:8px;">\${c.start} → \${c.end} • 720x1280 30fps</div>
+              <div class="actions">
+                <button type="button" onclick="playClip('\${c.url}')">Play</button>
+                <button type="button" class="danger" onclick="deleteClip('\${c.filename}')">Delete</button>
+              </div>
+            </div>
+          \`).join("")
+        : "<div style='color:#94a3b8;font-size:0.85rem;'>No clips generated yet.</div>";
+    }
+
+    refresh();
+    setInterval(refresh, 3000);
+  </script>
+</body>
+</html>

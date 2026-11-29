@@ -1,0 +1,12 @@
+{
+  "name": "yt-clip-render-service",
+  "version": "1.0.0",
+  "description": "Node.js + yt-dlp + ffmpeg service for 9:16 720x1280 @ 30fps blur-center clipping with hype detection",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.1"
+  }
+}
